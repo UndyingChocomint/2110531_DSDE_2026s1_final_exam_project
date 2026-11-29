@@ -1,20 +1,5 @@
 """Prepare CCTV images + traffic/weather/road features for PyTorch.
 
-Install: pip install pandas numpy scikit-learn torch torchvision pillow joblib
-
-Project structure:
-    project/source/config.py
-    project/source/traffic_data_prep.py
-    project/data/interim/cctv_interim.csv
-    project/data/raw/cctv_images/
-    project/data/processed/{train,val,test}.pt
-
-Run from the project root:
-    python source/traffic_data_prep.py
-
-Change CSV_PATH, IMAGE_ROOT, IMAGE_SIZE, or BATCH_SIZE in the settings below
-if your project uses different locations or training settings.
-The script saves tabular tensors, labels, and image paths (not image pixels).
 
 In another Python file:
     from traffic_data_prep import prepare_datasets
@@ -320,12 +305,23 @@ def prepare_datasets(csv_path=None, image_root=None, image_size=224, save_prepro
 
 # 9. Save and reload processed PyTorch datasets
 
-def save_datasets(train_ds, val_ds, test_ds, output_dir=OUTPUT_DIR):
+def save_datasets(train_ds, val_ds, test_ds, feature_names, output_dir=OUTPUT_DIR):
+    """Save PyTorch datasets and readable CSVs with identical features and labels."""
     output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
     for name, dataset in (('train', train_ds), ('val', val_ds), ('test', test_ds)):
-        destination = output_dir / f'{name}.pt'
-        dataset.save(destination)
-        print(f'Saved {name} dataset to {destination}')
+        pt_path = output_dir / f'{name}.pt'
+        dataset.save(pt_path)
+        print(f'Saved {name} dataset to {pt_path}')
+
+        # CSV contains paths, transformed tabular features, and binary labels;
+        # image pixels remain in the original image files.
+        csv_frame = pd.DataFrame(dataset.features.numpy(), columns=feature_names)
+        csv_frame.insert(0, 'image_path', dataset.paths)
+        csv_frame[TARGET] = dataset.targets.numpy()
+        csv_path = output_dir / f'{name}.csv'
+        csv_frame.to_csv(csv_path, index=False)
+        print(f'Saved {name} CSV to {csv_path}')
 
 
 def load_saved_datasets(processed_dir=OUTPUT_DIR):
@@ -350,7 +346,7 @@ def main():
     out_dir = OUTPUT_DIR
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / 'feature_names.json').write_text(json.dumps(prep.feature_names, indent=2), encoding='utf-8')
-    save_datasets(train_ds, val_ds, test_ds, out_dir)
+    save_datasets(train_ds, val_ds, test_ds, prep.feature_names, out_dir)
 
     train_loader = DataLoader(train_ds, batch_size=BATCH_SIZE, shuffle=True, num_workers=0)
     batch = next(iter(train_loader))
