@@ -68,6 +68,10 @@ else:
 # ----------------------------------------------------------------------------
 # Sidebar
 # ----------------------------------------------------------------------------
+st.sidebar.header("📊 Chart Display Options")
+use_log_scale = st.sidebar.checkbox("Use logarithmic scale for distribution charts", value=False,
+                                   help="Better for viewing data with large value ranges")
+
 st.sidebar.header("🎯 Filter by Risk Level")
 risk_view = st.sidebar.radio(
     "Which locations do you want to see?",
@@ -207,7 +211,10 @@ with right:
         cam, x="risk_score_pct", nbins=30, color="risk_level",
         color_discrete_map=RISK_HEX, title="Accident Risk Distribution Across All Cameras",
         labels={"risk_score_pct": "Accident Risk (%)"},
+        log_y=use_log_scale,
     )
+    if use_log_scale:
+        fig_hist.update_yaxes(title_text="Count (log scale)")
     st.plotly_chart(fig_hist, use_container_width=True)
  
 left, right = st.columns(2)
@@ -246,7 +253,10 @@ fig_rain = px.bar(
     by_rain, x="rain_bin", y="mean", hover_data=["size"],
     title="Does Rain Increase Accident Risk?",
     labels={"mean": "Accident Risk (%)", "rain_bin": "Rain Amount (mm)", "size": "Snapshots Analyzed"},
+    log_y=use_log_scale,
 )
+if use_log_scale:
+    fig_rain.update_yaxes(title_text="Accident Risk (%) - log scale")
 st.plotly_chart(fig_rain, use_container_width=True)
  
 # ----------------------------------------------------------------------------
