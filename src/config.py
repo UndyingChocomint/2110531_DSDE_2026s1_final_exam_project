@@ -18,12 +18,14 @@ TRAIN_PATH = DATA_DIR / "processed" / "train.pt"
 VAL_PATH = DATA_DIR / "processed" / "val.pt"
 
 # 1.2 Training Configuration
-BATCH_SIZE = 16
+BATCH_SIZE = 32
 NUM_WORKERS = 4
-MAX_EPOCHS = 30
-LEARNING_RATE = 1e-4
+MAX_EPOCHS = 10
+LEARNING_RATE = 1e-5
 SEED = 42
 IMAGE_SIZE = 224
+NEGATIVE_SAMPLE = 0.9
+POS_WEIGHT = 0.5
 
 # 1.3 Model Configuration
 USE_DETECTOR = True  # Set False for a lighter scene+tabular baseline

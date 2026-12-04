@@ -5,31 +5,54 @@ Multimodal CCTV accident prediction with PyTorch Lightning.
 import lightning as L
 import torch
 from torch import nn
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, WeightedRandomSampler
 from torchvision.models import resnet18, ResNet18_Weights
 from lightning.pytorch.callbacks import EarlyStopping, ModelCheckpoint
 from torchmetrics.classification import BinaryAveragePrecision
 from pathlib import Path
+from lightning.pytorch.loggers import TensorBoardLogger
 
 #1. Setting in config.py
-from config import TRAIN_PATH, VAL_PATH, BATCH_SIZE, NUM_WORKERS, MAX_EPOCHS, LEARNING_RATE, SEED, USE_DETECTOR, FREEZE_SCENE, MODEL_DIR
+from config import (TRAIN_PATH, VAL_PATH, BATCH_SIZE, NUM_WORKERS, MAX_EPOCHS, LEARNING_RATE,
+                    SEED, USE_DETECTOR, FREEZE_SCENE, MODEL_DIR, NEGATIVE_SAMPLE, POS_WEIGHT, IMAGE_SIZE)
 from traffic_data_prep import TrafficDataset
 
 # 2. Dataset and DataLoaders
-# TrafficDataset.load() restores paths, standardized tabular features and labels.
-# CCTV images are read lazily, with normalization applied in traffic_data_prep.py.
 def make_loaders():
     train_ds = TrafficDataset.load(TRAIN_PATH, augment=True)
     val_ds = TrafficDataset.load(VAL_PATH)
 
-    train_loader = DataLoader(
-        train_ds, batch_size=BATCH_SIZE, shuffle=True, num_workers=NUM_WORKERS
-    )
-    val_loader = DataLoader(
-        val_ds, batch_size=BATCH_SIZE, shuffle=False, num_workers=NUM_WORKERS
-    )
-    return train_loader, val_loader, train_ds.features.shape[1]
+    labels = train_ds.targets.long()
 
+    # Sampling probabilities: 90% negative, 10% positive
+    class_weights = torch.tensor([NEGATIVE_SAMPLE, 1-NEGATIVE_SAMPLE])
+    class_counts = torch.bincount(labels, minlength=2)
+
+    sample_weights = class_weights[labels] / class_counts[labels]
+
+    sampler = WeightedRandomSampler(
+        weights=sample_weights,
+        num_samples=len(train_ds),
+        replacement=True
+    )
+
+    train_loader = DataLoader(
+        train_ds,
+        batch_size=BATCH_SIZE,
+        sampler=sampler,
+        num_workers=NUM_WORKERS,
+        persistent_workers=True,
+    )
+
+    val_loader = DataLoader(
+        val_ds,
+        batch_size=BATCH_SIZE,
+        shuffle=False,
+        num_workers=NUM_WORKERS,
+        persistent_workers=True,
+    )
+
+    return train_loader, val_loader, train_ds.features.shape[1]
 
 # 3. Scene Embedding (swap any encoder returning [B,D])
 class ResNetSceneEncoder(nn.Module):
@@ -140,6 +163,18 @@ class AccidentLightning(L.LightningModule):
     def __init__(self, model, lr=LEARNING_RATE, pos_weight=1.0):
         super().__init__()
         self.model = model
+        self.save_hyperparameters({
+            "batch_size": BATCH_SIZE,
+            "num_workers": NUM_WORKERS,
+            "max_epochs": MAX_EPOCHS,
+            "learning_rate": lr,
+            "seed": SEED,
+            "image_size": IMAGE_SIZE,
+            "negative_sample": NEGATIVE_SAMPLE,
+            "pos_weight": pos_weight,
+            "use_detector": USE_DETECTOR,
+            "freeze_scene": FREEZE_SCENE,
+        })
         self.lr = lr
         self.loss_fn = nn.BCEWithLogitsLoss(pos_weight=torch.tensor(float(pos_weight)))
         self.val_ap = BinaryAveragePrecision()
@@ -208,7 +243,8 @@ def train_model():
         total = targets.numel()
         if positives == 0:
             raise ValueError('Training dataset contains no positive accident labels.')
-        pos_weight = (total - positives) / positives
+        #pos_weight = (total - positives) / positives
+        pos_weight = POS_WEIGHT
         print(f'Train positives: {int(positives)}/{total}; pos_weight={pos_weight:.2f}')
 
         lightning_model = AccidentLightning(network, pos_weight=pos_weight)
@@ -220,18 +256,24 @@ def train_model():
         checkpoint = ModelCheckpoint(
             dirpath=run_dir,
             filename='accident-{epoch:02d}-{val_loss:.4f}',
-            monitor='val_loss',
-            mode='min',
+            monitor='val_ap',
+            mode='max',
             save_top_k=1,
             save_last=True
         )
-        early_stop = EarlyStopping(monitor='val_loss', mode='min', patience=5)
+        early_stop = EarlyStopping(monitor='val_ap', mode='max', patience=4)
+
+        logger = TensorBoardLogger(save_dir= str(run_dir),
+                                   name='',
+                                   version='')
 
         # Train
         trainer = L.Trainer(
             max_epochs=MAX_EPOCHS,
             accelerator='auto', devices=1,
             callbacks=[checkpoint, early_stop],
+            logger=logger,
+            default_root_dir=str(run_dir),
             gradient_clip_val=1.0,
             log_every_n_steps=10,
             num_sanity_val_steps=0,
