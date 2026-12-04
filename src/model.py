@@ -211,6 +211,7 @@ class AccidentLightning(L.LightningModule):
         return torch.optim.AdamW(
             (p for p in self.parameters() if p.requires_grad), lr=self.lr)
 
+
 # Checkpoint helper function
 def next_run_dir():
     checkpoint_root = MODEL_DIR / 'checkpoint'  
@@ -255,7 +256,7 @@ def train_model():
 
         checkpoint = ModelCheckpoint(
             dirpath=run_dir,
-            filename='accident-{epoch:02d}-{val_loss:.4f}',
+            filename='best',
             monitor='val_ap',
             mode='max',
             save_top_k=1,
